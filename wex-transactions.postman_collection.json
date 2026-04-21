@@ -1,0 +1,458 @@
+{
+  "info": {
+    "name": "WEX Purchase Transaction API",
+    "description": "Collection for testing the WEX Purchase Transaction API.\n\nHow to use:\n1. Run `./setup.sh` to start the server\n2. Import this collection into Postman\n3. Select the 'WEX Local' environment\n4. Run the requests in order, or use the Collection Runner",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080",
+      "type": "string"
+    },
+    {
+      "key": "transactionId",
+      "value": "",
+      "type": "string",
+      "description": "Auto-populated after Store Transaction request"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/health",
+            "description": "Verifies the application is running. Used by load balancers for readiness checks."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Status is UP', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('UP');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Transactions — Happy Path",
+      "item": [
+        {
+          "name": "01 — Store Transaction",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/transactions",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Office supplies\",\n  \"transactionDate\": \"2024-03-10\",\n  \"purchaseAmount\": 123.45\n}"
+            },
+            "description": "Stores a purchase transaction in USD. The returned ID is saved to the collection variable `transactionId` for use in subsequent requests."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 201 Created', () => pm.response.to.have.status(201));",
+                  "",
+                  "pm.test('Response has id', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.id).to.be.a('string');",
+                  "  pm.expect(body.id).to.match(/^[0-9a-f-]{36}$/);",
+                  "  pm.collectionVariables.set('transactionId', body.id);",
+                  "});",
+                  "",
+                  "pm.test('Description is correct', () => {",
+                  "  pm.expect(pm.response.json().description).to.eql('Office supplies');",
+                  "});",
+                  "",
+                  "pm.test('Purchase amount is correct', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.purchaseAmountUsd).to.eql('123.45');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "02 — Retrieve Transaction (Brazil-Real)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/transactions/{{transactionId}}?currency=Brazil-Real",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "transactions", "{{transactionId}}"],
+              "query": [{ "key": "currency", "value": "Brazil-Real" }]
+            },
+            "description": "Retrieves the stored transaction converted to Brazilian Real using the Treasury exchange rate active on the purchase date (within last 6 months)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "",
+                  "pm.test('Response has all required fields', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.have.property('id');",
+                  "  pm.expect(body).to.have.property('description');",
+                  "  pm.expect(body).to.have.property('transactionDate');",
+                  "  pm.expect(body).to.have.property('purchaseAmountUsd');",
+                  "  pm.expect(body).to.have.property('currency');",
+                  "  pm.expect(body).to.have.property('exchangeRate');",
+                  "  pm.expect(body).to.have.property('convertedAmount');",
+                  "});",
+                  "",
+                  "pm.test('Currency is Brazil-Real', () => {",
+                  "  pm.expect(pm.response.json().currency).to.eql('Brazil-Real');",
+                  "});",
+                  "",
+                  "pm.test('Converted amount is a valid number', () => {",
+                  "  const body = pm.response.json();",
+                  "  const converted = parseFloat(body.convertedAmount);",
+                  "  pm.expect(converted).to.be.a('number');",
+                  "  pm.expect(converted).to.be.above(0);",
+                  "});",
+                  "",
+                  "pm.test('Converted amount has at most 2 decimal places', () => {",
+                  "  const amount = pm.response.json().convertedAmount.toString();",
+                  "  const parts = amount.split('.');",
+                  "  if (parts.length > 1) {",
+                  "    pm.expect(parts[1].length).to.be.at.most(2);",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "03 — Retrieve Transaction (Canada-Dollar)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/transactions/{{transactionId}}?currency=Canada-Dollar",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "transactions", "{{transactionId}}"],
+              "query": [{ "key": "currency", "value": "Canada-Dollar" }]
+            },
+            "description": "Same transaction converted to Canadian Dollar — validates the API works with different currencies."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Currency is Canada-Dollar', () => {",
+                  "  pm.expect(pm.response.json().currency).to.eql('Canada-Dollar');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Transactions — Validation Errors",
+      "item": [
+        {
+          "name": "400 — Description exceeds 50 chars",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/transactions",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"This description is way too long and exceeds the fifty character limit\",\n  \"transactionDate\": \"2024-03-10\",\n  \"purchaseAmount\": 10.00\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error mentions description', () => {",
+                  "  pm.expect(pm.response.text()).to.include('description');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "400 — Negative purchase amount",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/transactions",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Refund\",\n  \"transactionDate\": \"2024-03-10\",\n  \"purchaseAmount\": -50.00\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "400 — Zero purchase amount",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/transactions",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Zero\",\n  \"transactionDate\": \"2024-03-10\",\n  \"purchaseAmount\": 0\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "400 — More than 2 decimal places",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/transactions",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Sub-cent\",\n  \"transactionDate\": \"2024-03-10\",\n  \"purchaseAmount\": 10.999\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error mentions decimal places', () => {",
+                  "  pm.expect(pm.response.text()).to.include('decimal');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "400 — Invalid date format",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/transactions",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Wrong date\",\n  \"transactionDate\": \"10/03/2024\",\n  \"purchaseAmount\": 10.00\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error mentions transactionDate', () => {",
+                  "  pm.expect(pm.response.text()).to.include('transactionDate');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "400 — Missing description",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/transactions",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"transactionDate\": \"2024-03-10\",\n  \"purchaseAmount\": 10.00\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "400 — Blank currency",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/transactions/{{transactionId}}?currency=",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "transactions", "{{transactionId}}"],
+              "query": [{ "key": "currency", "value": "" }]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error mentions currency', () => {",
+                  "  pm.expect(pm.response.text()).to.include('currency');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Transactions — Business Rule Errors",
+      "item": [
+        {
+          "name": "404 — Transaction not found",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/transactions/00000000-0000-0000-0000-000000000000?currency=Brazil-Real",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "transactions", "00000000-0000-0000-0000-000000000000"],
+              "query": [{ "key": "currency", "value": "Brazil-Real" }]
+            },
+            "description": "A nil UUID that does not exist in the database."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Error type is transaction-not-found', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.title).to.eql('Transaction Not Found');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "422 — Currency not found in Treasury (old date)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/transactions",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Old transaction\",\n  \"transactionDate\": \"2015-01-01\",\n  \"purchaseAmount\": 100.00\n}",
+              "description": "A transaction dated far in the past. No Treasury rate will exist within 6 months of this date, triggering a 422."
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 201 - transaction stored', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const body = pm.response.json();",
+                  "  pm.collectionVariables.set('oldTransactionId', body.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "422 — Retrieve old transaction (no rate available)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/transactions/{{oldTransactionId}}?currency=Brazil-Real",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "transactions", "{{oldTransactionId}}"],
+              "query": [{ "key": "currency", "value": "Brazil-Real" }]
+            },
+            "description": "Retrieves the 2015 transaction. Treasury API will return no rate within 6 months → 422."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 422 Unprocessable Entity', () => pm.response.to.have.status(422));",
+                  "pm.test('Error says cannot be converted', () => {",
+                  "  pm.expect(pm.response.text()).to.include('cannot be converted');",
+                  "});",
+                  "pm.test('Error title is Exchange Rate Unavailable', () => {",
+                  "  pm.expect(pm.response.json().title).to.eql('Exchange Rate Unavailable');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "400 — Invalid UUID format",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/transactions/not-a-valid-uuid?currency=Brazil-Real",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "transactions", "not-a-valid-uuid"],
+              "query": [{ "key": "currency", "value": "Brazil-Real" }]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error mentions UUID', () => {",
+                  "  pm.expect(pm.response.text()).to.include('UUID');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
