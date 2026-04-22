@@ -21,7 +21,7 @@ func NewTransactionHandler(svc *service.TransactionService) *TransactionHandler 
 }
 
 type storeRequest struct {
-	Description     string          `json:"description"     binding:"required,max=50"`
+	Description     string          `json:"description"    binding:"required,max=50"`
 	TransactionDate string          `json:"transactionDate" binding:"required"`
 	PurchaseAmount  decimal.Decimal `json:"purchaseAmount"  binding:"required"`
 }
@@ -45,8 +45,7 @@ func (h *TransactionHandler) Store(c *gin.Context) {
 
 	date, err := time.Parse("2006-01-02", req.TransactionDate)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, newValidationProblem(
-			"transactionDate must be a valid date in format yyyy-MM-dd"))
+		c.JSON(http.StatusBadRequest, newValidationProblem("transactionDate must be yyyy-MM-dd"))
 		return
 	}
 
@@ -61,11 +60,11 @@ func (h *TransactionHandler) Store(c *gin.Context) {
 
 // Retrieve godoc
 // @Summary     Retrieve a transaction with currency conversion
-// @Description Returns the stored transaction converted to the specified currency using the US Treasury exchange rate active on the purchase date (within the last 6 months).
+// @Description Returns the transaction converted to the specified currency using the Treasury rate active on the purchase date (within the last 6 months).
 // @Tags        transactions
 // @Produce     json
-// @Param       id       path     string true  "Transaction UUID"
-// @Param       currency query    string true  "Currency label as used in the Treasury API (e.g. Brazil-Real)"
+// @Param       id       path     string true "Transaction UUID"
+// @Param       currency query    string true "Currency label (e.g. Brazil-Real)"
 // @Success     200      {object} domain.ConvertedTransaction
 // @Failure     400      {object} problemDetail
 // @Failure     404      {object} problemDetail
@@ -73,8 +72,7 @@ func (h *TransactionHandler) Store(c *gin.Context) {
 // @Failure     503      {object} problemDetail
 // @Router      /api/v1/transactions/{id} [get]
 func (h *TransactionHandler) Retrieve(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := uuid.Parse(idStr)
+	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, newValidationProblem("id must be a valid UUID"))
 		return
@@ -95,43 +93,34 @@ func (h *TransactionHandler) Retrieve(c *gin.Context) {
 	c.JSON(http.StatusOK, converted)
 }
 
-// mapError maps domain errors to HTTP status codes.
-// Single place in the codebase that knows both domain errors and HTTP.
 func mapError(err error) (int, any) {
 	var notFound *domain.NotFoundError
 	if errors.As(err, &notFound) {
 		return http.StatusNotFound, newProblem(
-			"urn:wex:error:transaction-not-found",
-			"Transaction Not Found",
-			http.StatusNotFound,
-			err.Error(),
+			"urn:wex:error:transaction-not-found", "Transaction Not Found",
+			http.StatusNotFound, err.Error(),
 		)
 	}
 
 	var rateUnavailable *domain.ExchangeRateUnavailableError
 	if errors.As(err, &rateUnavailable) {
 		return http.StatusUnprocessableEntity, newProblem(
-			"urn:wex:error:exchange-rate-unavailable",
-			"Exchange Rate Unavailable",
-			http.StatusUnprocessableEntity,
-			err.Error(),
+			"urn:wex:error:exchange-rate-unavailable", "Exchange Rate Unavailable",
+			http.StatusUnprocessableEntity, err.Error(),
 		)
 	}
 
 	var external *domain.ExternalServiceError
 	if errors.As(err, &external) {
 		return http.StatusServiceUnavailable, newProblem(
-			"urn:wex:error:exchange-service-unavailable",
-			"External Service Unavailable",
+			"urn:wex:error:exchange-service-unavailable", "External Service Unavailable",
 			http.StatusServiceUnavailable,
 			"Currency exchange service is temporarily unavailable. Please try again later.",
 		)
 	}
 
 	return http.StatusInternalServerError, newProblem(
-		"urn:wex:error:internal",
-		"Internal Server Error",
-		http.StatusInternalServerError,
-		"An unexpected error occurred.",
+		"urn:wex:error:internal", "Internal Server Error",
+		http.StatusInternalServerError, "An unexpected error occurred.",
 	)
 }

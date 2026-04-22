@@ -8,8 +8,6 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// TransactionService orchestrates the two use cases.
-// Depends only on interfaces — no GORM, no HTTP, no framework.
 type TransactionService struct {
 	repo     domain.TransactionRepository
 	provider domain.ExchangeRateProvider
@@ -33,12 +31,10 @@ func (s *TransactionService) Store(description string, date time.Time, amount de
 	return t, nil
 }
 
-// Retrieve fetches the transaction and converts it to the requested currency.
-//
-// No DB transaction wrapping the external call — intentional.
-// Holding a connection open during an HTTP call (up to 10s timeout)
-// exhausts the connection pool under load. The DB read completes
-// and releases its connection before FetchExchangeRate is called.
+// Retrieve intentionally has no DB transaction wrapping the HTTP call.
+// Holding a connection open during a Treasury call (up to 10s) under load
+// will drain the connection pool and take the whole app down.
+// The repo call uses its own short-lived transaction and releases before we hit the network.
 func (s *TransactionService) Retrieve(id uuid.UUID, currency string) (*domain.ConvertedTransaction, error) {
 	t, err := s.repo.FindByID(id)
 	if err != nil {

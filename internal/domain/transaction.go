@@ -8,14 +8,11 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// Transaction represents a purchase transaction stored in USD.
-// This is the core domain entity — no dependency on any framework,
-// database, or HTTP concern. Business rules live here.
+// Transaction is a purchase in USD. Core entity — no framework deps.
 //
-// decimal.Decimal is used for all monetary values instead of float64.
-// float64 has binary representation issues that cause precision loss
-// in financial arithmetic (e.g. 1000.00 * 4.9713 = 4971.299999999999).
-// In a payments context, this is not acceptable.
+// We use decimal.Decimal instead of float64 because float64 loses precision
+// in multiplication (e.g. 1000.00 * 4.9713 gives 4971.299999...).
+// In a payments context that's a hard no.
 type Transaction struct {
 	ID              uuid.UUID       `json:"id"`
 	Description     string          `json:"description"`
@@ -23,8 +20,8 @@ type Transaction struct {
 	PurchaseAmount  decimal.Decimal `json:"purchaseAmountUsd"`
 }
 
-// ConvertedTransaction is the read model for currency conversion responses.
-// Not persisted — computed on the fly from a Transaction + exchange rate.
+// ConvertedTransaction is built on the fly from a Transaction + rate.
+// It's never stored — just returned to the caller.
 type ConvertedTransaction struct {
 	ID              uuid.UUID       `json:"id"`
 	Description     string          `json:"description"`
@@ -35,29 +32,31 @@ type ConvertedTransaction struct {
 	ConvertedAmount decimal.Decimal `json:"convertedAmount"`
 }
 
-// NewTransaction creates and validates a new Transaction.
-// Validation lives in the domain — not in the HTTP handler.
 func NewTransaction(description string, date time.Time, amount decimal.Decimal) (*Transaction, error) {
-	if err := validateDescription(description); err != nil {
-		return nil, err
+	if description == "" {
+		return nil, errors.New("description is required")
 	}
-	if err := validateAmount(amount); err != nil {
-		return nil, err
+	if len([]rune(description)) > 50 {
+		return nil, errors.New("description must not exceed 50 characters")
+	}
+	if amount.LessThanOrEqual(decimal.Zero) {
+		return nil, errors.New("purchase amount must be a positive value")
+	}
+	// decimal.Exponent() returns negative scale: -3 means 3 decimal places
+	if amount.Exponent() < -2 {
+		return nil, errors.New("purchase amount must have at most 2 decimal places")
 	}
 
 	return &Transaction{
 		ID:              uuid.New(),
 		Description:     description,
 		TransactionDate: date,
-		// Store rounded to cent — requirement: "rounded to the nearest cent"
-		PurchaseAmount: amount.Round(2),
+		PurchaseAmount:  amount.Round(2),
 	}, nil
 }
 
-// Convert applies an exchange rate and returns a ConvertedTransaction.
-// HALF_UP rounding to nearest cent, per requirement.
+// Convert multiplies by the rate and rounds to nearest cent (HALF_UP).
 func (t *Transaction) Convert(currency string, rate decimal.Decimal) ConvertedTransaction {
-	converted := t.PurchaseAmount.Mul(rate).Round(2)
 	return ConvertedTransaction{
 		ID:              t.ID,
 		Description:     t.Description,
@@ -65,29 +64,6 @@ func (t *Transaction) Convert(currency string, rate decimal.Decimal) ConvertedTr
 		PurchaseAmount:  t.PurchaseAmount,
 		Currency:        currency,
 		ExchangeRate:    rate,
-		ConvertedAmount: converted,
+		ConvertedAmount: t.PurchaseAmount.Mul(rate).Round(2),
 	}
-}
-
-func validateDescription(d string) error {
-	if d == "" {
-		return errors.New("description is required")
-	}
-	if len([]rune(d)) > 50 {
-		return errors.New("description must not exceed 50 characters")
-	}
-	return nil
-}
-
-func validateAmount(a decimal.Decimal) error {
-	if a.LessThanOrEqual(decimal.Zero) {
-		return errors.New("purchase amount must be a positive value")
-	}
-	// Reject more than 2 decimal places.
-	// decimal.Exponent() returns negative scale: -2 means 2 decimal places.
-	// e.g. 10.999 has exponent -3 → rejected
-	if a.Exponent() < -2 {
-		return errors.New("purchase amount must have at most 2 decimal places")
-	}
-	return nil
 }

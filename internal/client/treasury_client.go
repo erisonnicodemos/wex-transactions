@@ -23,15 +23,9 @@ type treasuryResponse struct {
 	} `json:"data"`
 }
 
-// TreasuryClient implements domain.ExchangeRateProvider.
-// Uses Go's net/http directly — no wrapper framework needed for a single endpoint.
-// Explicit timeout is set on the http.Client.
-//
-// Treasury publishes rates quarterly — once published, a rate never changes.
-// Caching avoids redundant external calls for the same currency+date lookup.
-// Current provider: go-cache (in-memory, no external dependency).
-// Production swap: introduce a Cache interface, implement with Redis.
-// TreasuryClient stays untouched.
+// TreasuryClient fetches exchange rates from the US Treasury Fiscal Data API.
+// Rates are cached in memory — Treasury publishes quarterly and rates never change
+// after publication, so there's no point hitting the API twice for the same lookup.
 type TreasuryClient struct {
 	httpClient *http.Client
 	baseURL    string
@@ -42,16 +36,15 @@ func NewTreasuryClient(baseURL string, timeout time.Duration) *TreasuryClient {
 	return &TreasuryClient{
 		httpClient: &http.Client{Timeout: timeout},
 		baseURL:    baseURL,
-		// 24h TTL — conservative. Rates are quarterly and immutable after publication.
-		cache: gocache.New(24*time.Hour, 1*time.Hour),
+		cache:      gocache.New(24*time.Hour, 1*time.Hour),
 	}
 }
 
 func (c *TreasuryClient) FetchExchangeRate(currency string, purchaseDate time.Time) (decimal.Decimal, error) {
-	cacheKey := fmt.Sprintf("%s_%s", currency, purchaseDate.Format(dateLayout))
+	key := fmt.Sprintf("%s_%s", currency, purchaseDate.Format(dateLayout))
 
-	if cached, found := c.cache.Get(cacheKey); found {
-		return cached.(decimal.Decimal), nil
+	if hit, found := c.cache.Get(key); found {
+		return hit.(decimal.Decimal), nil
 	}
 
 	rate, err := c.fetchFromAPI(currency, purchaseDate)
@@ -59,7 +52,7 @@ func (c *TreasuryClient) FetchExchangeRate(currency string, purchaseDate time.Ti
 		return decimal.Zero, err
 	}
 
-	c.cache.Set(cacheKey, rate, gocache.DefaultExpiration)
+	c.cache.Set(key, rate, gocache.DefaultExpiration)
 	return rate, nil
 }
 
@@ -77,13 +70,10 @@ func (c *TreasuryClient) fetchFromAPI(currency string, purchaseDate time.Time) (
 	params.Set("sort", "-record_date")
 	params.Set("page[size]", "10")
 
-	// TODO: Treasury API may return paginated results if many rates exist.
-	// page[size]=10 with sort=-record_date is sufficient for our use case,
-	// but worth revisiting if unexpected misses occur in production.
+	// TODO: if a currency has many historical records this might need pagination.
+	// page[size]=10 handles our case fine for now.
 
-	reqURL := fmt.Sprintf("%s?%s", c.baseURL, params.Encode())
-
-	resp, err := c.httpClient.Get(reqURL)
+	resp, err := c.httpClient.Get(fmt.Sprintf("%s?%s", c.baseURL, params.Encode()))
 	if err != nil {
 		return decimal.Zero, &domain.ExternalServiceError{
 			Message: fmt.Sprintf("failed to reach Treasury API: %v", err),
@@ -111,15 +101,12 @@ func (c *TreasuryClient) fetchFromAPI(currency string, purchaseDate time.Time) (
 		}
 	}
 
-	// Use most recent rate on or before purchase date.
-	// API returns sorted by -record_date, but we sort explicitly
-	// to not trust external ordering blindly.
+	// API returns sorted by -record_date already, but let's not rely on that.
 	sort.Slice(result.Data, func(i, j int) bool {
 		return result.Data[i].RecordDate > result.Data[j].RecordDate
 	})
 
-	// decimal.NewFromString eliminates float64 parsing imprecision.
-	// "4.9713" parsed as float64 may not round-trip correctly.
+	// Parse as decimal directly — float64 would lose precision on values like "4.9713"
 	rate, err := decimal.NewFromString(result.Data[0].ExchangeRate)
 	if err != nil {
 		return decimal.Zero, &domain.ExternalServiceError{

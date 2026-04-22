@@ -10,15 +10,13 @@ import (
 	"gorm.io/gorm"
 )
 
-// TransactionRecord is the GORM model.
-// Exported so main.go can reference it for AutoMigrate.
-// Monetary values stored as string to preserve decimal precision —
-// float64 in the DB would reintroduce the same precision issues we avoid in the domain.
+// TransactionRecord is the GORM model. Exported for AutoMigrate in main.
+// Amount is stored as string — float64 column would reintroduce precision loss.
 type TransactionRecord struct {
 	ID              string    `gorm:"primaryKey"`
 	Description     string    `gorm:"not null;size:50"`
 	TransactionDate time.Time `gorm:"not null"`
-	PurchaseAmount  string    `gorm:"not null"` // stored as string, never as float
+	PurchaseAmount  string    `gorm:"not null"`
 }
 
 func (TransactionRecord) TableName() string { return "transactions" }
@@ -32,19 +30,17 @@ func NewSQLiteRepository(db *gorm.DB) *SQLiteRepository {
 }
 
 func (r *SQLiteRepository) Save(t *domain.Transaction) error {
-	record := TransactionRecord{
+	return r.db.Create(&TransactionRecord{
 		ID:              t.ID.String(),
 		Description:     t.Description,
 		TransactionDate: t.TransactionDate,
 		PurchaseAmount:  t.PurchaseAmount.String(),
-	}
-	return r.db.Create(&record).Error
+	}).Error
 }
 
 func (r *SQLiteRepository) FindByID(id uuid.UUID) (*domain.Transaction, error) {
 	var record TransactionRecord
-	err := r.db.First(&record, "id = ?", id.String()).Error
-	if err != nil {
+	if err := r.db.First(&record, "id = ?", id.String()).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, &domain.NotFoundError{ID: id.String()}
 		}
