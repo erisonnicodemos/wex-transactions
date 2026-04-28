@@ -18,6 +18,7 @@ go.work.sum
 .env.local
 
 # IDE
+PRESENTATION.md
 .idea/
 .vscode/
 *.swp
